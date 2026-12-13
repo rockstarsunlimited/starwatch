@@ -1,5 +1,6 @@
 use std::io;
-use std::time::Duration;
+use std::process::Child;
+use std::time::{Duration, Instant};
 
 use crate::Pid;
 
@@ -12,12 +13,20 @@ pub struct ChildExitWatcher {
 }
 
 impl ChildExitWatcher {
-    /// Creates a new kqueue.
+    /// Creates a new kqueue with `FD_CLOEXEC` set so child processes do not inherit it.
     pub fn new() -> io::Result<Self> {
         // SAFETY: `kqueue` takes no arguments and returns a raw fd.
         let kq = unsafe { libc::kqueue() };
         if kq < 0 {
             return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `kq` is a valid open fd; `F_SETFD` with `FD_CLOEXEC` is standard POSIX.
+        let cloexec = unsafe { libc::fcntl(kq, libc::F_SETFD, libc::FD_CLOEXEC) };
+        if cloexec < 0 {
+            let err = io::Error::last_os_error();
+            // SAFETY: `kq` is owned and must not leak on setup error.
+            unsafe { libc::close(kq) };
+            return Err(err);
         }
         Ok(Self { kq })
     }
@@ -54,48 +63,72 @@ impl ChildExitWatcher {
         }
     }
 
+    /// Starts watching `child` for exit.
+    pub fn watch_child(&self, child: &Child) -> io::Result<()> {
+        self.watch(child.id())
+    }
+
     /// Blocks until a watched process exits, returning its pid.
     ///
+    /// Automatically retries if interrupted by a signal (`EINTR`).
     /// Does not reap the child: call [`std::process::Child::wait`] afterwards
     /// to collect the exit status.
     pub fn wait(&self) -> io::Result<Pid> {
-        let mut event: libc::kevent = unsafe { std::mem::zeroed() };
-        // SAFETY: `event` is a valid out-pointer for one kevent.
-        let fired = unsafe {
-            libc::kevent(
-                self.kq,
-                std::ptr::null(),
-                0,
-                &mut event,
-                1,
-                std::ptr::null(),
-            )
-        };
-        if fired < 0 {
-            return Err(io::Error::last_os_error());
+        loop {
+            let mut event: libc::kevent = unsafe { std::mem::zeroed() };
+            // SAFETY: `event` is a valid out-pointer for one kevent.
+            let fired = unsafe {
+                libc::kevent(
+                    self.kq,
+                    std::ptr::null(),
+                    0,
+                    &mut event,
+                    1,
+                    std::ptr::null(),
+                )
+            };
+            if fired < 0 {
+                let err = io::Error::last_os_error();
+                if err.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(err);
+            }
+            return Ok(event.ident as Pid);
         }
-        Ok(event.ident as Pid)
     }
 
     /// Waits up to `timeout` for an exit; `Ok(None)` on timeout.
     ///
+    /// Automatically retries on `EINTR` with the remaining timeout.
     /// Use small slices in a loop to keep cancellation responsive without
     /// busy-polling: one wakeup per slice instead of twenty per second.
     pub fn wait_timeout(&self, timeout: Duration) -> io::Result<Option<Pid>> {
-        let deadline = libc::timespec {
-            tv_sec: timeout.as_secs() as libc::time_t,
-            tv_nsec: timeout.subsec_nanos() as libc::c_long,
-        };
-        let mut event: libc::kevent = unsafe { std::mem::zeroed() };
-        // SAFETY: `event` and `deadline` are valid for the call duration.
-        let fired = unsafe { libc::kevent(self.kq, std::ptr::null(), 0, &mut event, 1, &deadline) };
-        if fired < 0 {
-            return Err(io::Error::last_os_error());
+        let deadline = Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let ts = libc::timespec {
+                tv_sec: remaining.as_secs() as libc::time_t,
+                tv_nsec: remaining.subsec_nanos() as libc::c_long,
+            };
+            let mut event: libc::kevent = unsafe { std::mem::zeroed() };
+            // SAFETY: `event` and `ts` are valid for the call duration.
+            let fired = unsafe { libc::kevent(self.kq, std::ptr::null(), 0, &mut event, 1, &ts) };
+            if fired < 0 {
+                let err = io::Error::last_os_error();
+                if err.kind() == io::ErrorKind::Interrupted {
+                    if deadline <= Instant::now() {
+                        return Ok(None);
+                    }
+                    continue;
+                }
+                return Err(err);
+            }
+            if fired == 0 {
+                return Ok(None);
+            }
+            return Ok(Some(event.ident as Pid));
         }
-        if fired == 0 {
-            return Ok(None);
-        }
-        Ok(Some(event.ident as Pid))
     }
 }
 

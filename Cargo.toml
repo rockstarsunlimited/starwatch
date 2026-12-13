@@ -1,10 +1,10 @@
 [package]
 name = "starwatch"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-rust-version = "1.100.1"
+rust-version = "1.75"
 license = "MIT OR Apache-2.0"
-description = "Wait for child-process exit with kqueue on macOS and a waitpid polling fallback elsewhere."
+description = "Wait for child-process exit with kqueue on macOS/BSD, WaitForMultipleObjects on Windows, and non-reaping waitid polling elsewhere."
 repository = "https://github.com/rockstarsunlimited/starwatch"
 documentation = "https://docs.rs/starwatch"
 readme = "README.md"
