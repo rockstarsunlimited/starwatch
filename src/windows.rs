@@ -143,14 +143,7 @@ impl ChildExitWatcher {
             // `watch()` calls never deadlock.
             let snapshot: Vec<(Pid, Arc<OwnedHandle>)> = {
                 let watched = self.watched();
-                if watched.is_empty() {
-                    if let Some(deadline) = deadline {
-                        let remaining = deadline.saturating_duration_since(Instant::now());
-                        drop(watched);
-                        if !remaining.is_zero() {
-                            std::thread::sleep(remaining);
-                        }
-                    }
+                if watched.is_empty() && deadline.is_none() {
                     return Ok(None);
                 }
                 watched.clone()

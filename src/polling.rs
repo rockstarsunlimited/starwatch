@@ -23,6 +23,9 @@ impl ChildExitWatcher {
     }
 
     /// Creates a watcher with a custom `poll_interval`.
+    ///
+    /// Note: this constructor is only available on Unix platforms using the
+    /// polling fallback (it is not present on macOS/BSD kqueue or Windows).
     pub fn with_poll_interval(poll_interval: Duration) -> io::Result<Self> {
         Ok(Self {
             poll_interval,
@@ -55,26 +58,32 @@ impl ChildExitWatcher {
     }
 
     fn try_check_exited(&self, pid: Pid) -> io::Result<bool> {
-        // SAFETY: `siginfo_t` is a plain C struct; zeroing it initializes `si_pid` to 0.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        // SAFETY: `info` is a valid out-pointer; `WNOWAIT` checks without reaping.
-        let rc = unsafe {
-            libc::waitid(
-                libc::P_PID,
-                pid as libc::id_t,
-                &mut info,
-                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-            )
-        };
-        if rc < 0 {
-            return Err(io::Error::last_os_error());
+        loop {
+            // SAFETY: `siginfo_t` is a plain C struct; zeroing it initializes `si_pid` to 0.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            // SAFETY: `info` is a valid out-pointer; `WNOWAIT` checks without reaping.
+            let rc = unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    pid as libc::id_t,
+                    &mut info,
+                    libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+                )
+            };
+            if rc < 0 {
+                let err = io::Error::last_os_error();
+                if err.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(err);
+            }
+            // SAFETY: `si_pid` is valid on Unix `siginfo_t`; non-zero means the child exited.
+            let exited = unsafe { info.si_pid() } != 0;
+            if exited {
+                self.watched().retain(|watched| *watched != pid);
+            }
+            return Ok(exited);
         }
-        // SAFETY: `si_pid` is valid on Unix `siginfo_t`; non-zero means the child exited.
-        let exited = unsafe { info.si_pid() } != 0;
-        if exited {
-            self.watched().retain(|watched| *watched != pid);
-        }
-        Ok(exited)
     }
 
     fn try_check_any(&self) -> io::Result<Option<Pid>> {
