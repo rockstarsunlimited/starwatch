@@ -1,0 +1,69 @@
+# starwatch
+
+[![crates.io](https://img.shields.io/crates/v/starwatch.svg)](https://crates.io/crates/starwatch)
+[![docs.rs](https://docs.rs/starwatch/badge.svg)](https://docs.rs/starwatch)
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+
+Wait for a helper process to exit without polling for it.
+
+`starwatch` registers a child process for exit notifications. On macOS it uses a `kqueue` `EVFILT_PROC` / `NOTE_EXIT` watcher; on Windows it waits on the child's process handle with `WaitForMultipleObjects`. Both block in the kernel, so an idle wait costs no CPU and the exit is reported as soon as it happens. Other Unix platforms fall back to `waitpid(WNOHANG)` at a fixed interval behind the same API.
+
+## The problem
+
+A desktop app spawns helper processes (encoders, model runners, CLIs) that can run for minutes. `Child::wait` blocks, so you cannot check cancellation or a deadline while it runs. A `sleep` loop works, but it wakes the thread twenty times a second for the whole run. `starwatch` gives you one wakeup per timeout slice, driven by the kernel on macOS and Windows, with a polling fallback where neither is available.
+
+## Example
+
+```rust
+use std::process::Command;
+use std::time::Duration;
+use starwatch::ChildExitWatcher;
+
+fn main() -> std::io::Result<()> {
+    let mut child = Command::new("some-helper").spawn()?;
+    let watcher = ChildExitWatcher::new()?;
+    watcher.watch(child.id())?;
+
+    // One wakeup per slice instead of twenty per second.
+    while watcher.wait_timeout(Duration::from_millis(250))?.is_none() {
+        // Check cancellation or a deadline here.
+    }
+
+    let status = child.wait()?;
+    println!("exited with {status}");
+    Ok(())
+}
+```
+
+## Platform notes
+
+- **macOS:** `kqueue` `EVFILT_PROC` / `NOTE_EXIT`. The watcher does not reap the child, so `Child::wait` still returns the exit status.
+- **Windows:** a `SYNCHRONIZE` process handle plus `WaitForMultipleObjects` (up to 64 watched children). The watcher does not reap the child, so `Child::wait` still returns the exit status.
+- **Other Unix platforms:** `waitpid(WNOHANG)` every 50 ms. Detecting the exit reaps the child, so use `wait` or `wait_timeout` as the child's only reaper; `Child::wait` then reports `ECHILD`.
+- Call `watch` right after spawning. On macOS registration can fail with `ESRCH` if the child has already exited, so keep a `Child::try_wait` fallback for that race.
+
+## How it compares
+
+| Crate | What it does | Where `starwatch` differs |
+| -- | -- | -- |
+| [`wait-timeout`](https://crates.io/crates/wait-timeout) | Cross-platform child waiting with a timeout | Uses a helper thread and channels rather than macOS `kqueue` `EVFILT_PROC` |
+| [`processkit`](https://crates.io/crates/processkit) | Async Tokio child-process and orphan management | Heavyweight async runtime dependency; overkill if you only need exit notifications |
+| [`kqueue`](https://crates.io/crates/kqueue) | Low-level raw bindings to BSD `kqueue(2)` | You write the `EVFILT_PROC` / `NOTE_EXIT` plumbing and the polling fallback yourself |
+| [`reap-process`](https://crates.io/crates/reap-process) | macOS CLI using `EVFILT_PROC` and `NOTE_EXIT` | A standalone binary, not an embeddable library |
+
+`starwatch` is a small synchronous library with no runtime dependency, aimed at desktop Rust apps that spawn helper processes on macOS, Windows or other Unix systems.
+
+## Origin
+
+Extracted from [Sequence Tool](https://sequencetool.com) by [Rock Stars Unlimited](https://rockstarsunlimited.com), where it replaced fixed-interval sleep polling in a diarization runner. Forking, issues and PRs are very welcome: we run this in production, so improvements help everyone.
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this crate by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
