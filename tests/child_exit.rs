@@ -129,9 +129,9 @@ mod polling_tests {
         let pid = child.id();
         let watcher = ChildExitWatcher::new().unwrap();
         watcher.watch(pid).unwrap();
-        // The polling fallback reaps the child, so it owns the exit status.
+        // Non-reaping: `Child::wait` still collects the exit status.
         assert_eq!(watcher.wait().unwrap(), pid);
-        assert!(child.wait().is_err(), "watcher already reaped the child");
+        assert!(child.wait().unwrap().success());
     }
 
     #[test]
@@ -145,7 +145,7 @@ mod polling_tests {
             .unwrap()
             .is_none());
         assert_eq!(watcher.wait().unwrap(), pid);
-        assert!(child.wait().is_err(), "watcher already reaped the child");
+        assert!(child.wait().unwrap().success());
     }
 }
 
