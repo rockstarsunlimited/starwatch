@@ -6,7 +6,7 @@
 
 Wait for a helper process to exit without polling for it.
 
-`starwatch` registers a child process for exit notifications. On macOS it uses a `kqueue` `EVFILT_PROC` / `NOTE_EXIT` watcher; on Windows it waits on the child's process handle with `WaitForMultipleObjects`. Both block in the kernel, so an idle wait costs no CPU and the exit is reported as soon as it happens. Other Unix platforms fall back to `waitpid(WNOHANG)` at a fixed interval behind the same API.
+`starwatch` registers a child process for exit notifications. On macOS it uses a `kqueue` `EVFILT_PROC` / `NOTE_EXIT` watcher; on Windows it waits on the child's process handle with `WaitForMultipleObjects`. Both block in the kernel, so an idle wait costs no CPU and the exit is reported as soon as it happens. Other Unix platforms fall back to non-reaping `waitid(P_PID, ..., WEXITED | WNOHANG | WNOWAIT)` polling at a fixed interval behind the same API.
 
 ## The problem
 
@@ -38,8 +38,8 @@ fn main() -> std::io::Result<()> {
 ## Platform notes
 
 - **macOS:** `kqueue` `EVFILT_PROC` / `NOTE_EXIT`. The watcher does not reap the child, so `Child::wait` still returns the exit status.
-- **Windows:** a `SYNCHRONIZE` process handle plus `WaitForMultipleObjects` (up to 64 watched children). The watcher does not reap the child, so `Child::wait` still returns the exit status.
-- **Other Unix platforms:** `waitpid(WNOHANG)` every 50 ms. Detecting the exit reaps the child, so use `wait` or `wait_timeout` as the child's only reaper; `Child::wait` then reports `ECHILD`.
+- **Windows:** a `SYNCHRONIZE` process handle plus `WaitForMultipleObjects` (up to 63 watched children; 1 slot of 64 is reserved for the internal wake event). The watcher does not reap the child, so `Child::wait` still returns the exit status.
+- **Other Unix platforms:** non-reaping `waitid(P_PID, ..., WEXITED | WNOHANG | WNOWAIT)` every 50 ms. Because `WNOWAIT` leaves the child waitable, `Child::wait` still collects the exit status.
 - Call `watch` right after spawning. On macOS registration can fail with `ESRCH` if the child has already exited, so keep a `Child::try_wait` fallback for that race.
 
 ## How it compares
