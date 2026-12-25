@@ -84,6 +84,7 @@ mod kqueue_tests {
     #[test]
     fn idle_wait_consumes_negligible_thread_cpu() {
         fn thread_cpu_time() -> Duration {
+            // SAFETY: `libc::timespec` is a plain C struct; zeroing it is valid.
             let mut value: libc::timespec = unsafe { std::mem::zeroed() };
             // SAFETY: `value` is a valid out-pointer and this clock is available on macOS.
             let result = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut value) };
@@ -115,6 +116,37 @@ mod kqueue_tests {
         );
 
         assert_eq!(watcher.wait().unwrap(), pid);
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn duplicate_watch_succeeds_and_reports_exit_once() {
+        let mut child = spawn_sleep(1);
+        let pid = child.id();
+        let watcher = ChildExitWatcher::new().unwrap();
+        watcher.watch(pid).unwrap();
+        watcher.watch(pid).unwrap();
+        assert_eq!(watcher.wait().unwrap(), pid);
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn watching_already_exited_and_reaped_child_returns_error() {
+        let mut child = Command::new("/usr/bin/true").spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        let watcher = ChildExitWatcher::new().unwrap();
+        let err = watcher.watch(pid).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(libc::ESRCH));
+    }
+
+    #[test]
+    fn dropping_watcher_while_child_is_alive_does_not_block() {
+        let mut child = spawn_sleep(5);
+        let watcher = ChildExitWatcher::new().unwrap();
+        watcher.watch_child(&child).unwrap();
+        drop(watcher);
+        child.kill().unwrap();
         child.wait().unwrap();
     }
 }
