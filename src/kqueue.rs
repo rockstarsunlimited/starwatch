@@ -40,7 +40,7 @@ impl ChildExitWatcher {
         let change = libc::kevent {
             ident: pid as libc::uintptr_t,
             filter: libc::EVFILT_PROC,
-            flags: libc::EV_ADD,
+            flags: libc::EV_ADD | libc::EV_ONESHOT,
             fflags: libc::NOTE_EXIT,
             data: 0,
             udata: std::ptr::null_mut(),
@@ -75,6 +75,7 @@ impl ChildExitWatcher {
     /// to collect the exit status.
     pub fn wait(&self) -> io::Result<Pid> {
         loop {
+            // SAFETY: `libc::kevent` is a plain C struct; zeroing it is valid.
             let mut event: libc::kevent = unsafe { std::mem::zeroed() };
             // SAFETY: `event` is a valid out-pointer for one kevent.
             let fired = unsafe {
@@ -111,6 +112,7 @@ impl ChildExitWatcher {
                 tv_sec: remaining.as_secs() as libc::time_t,
                 tv_nsec: remaining.subsec_nanos() as libc::c_long,
             };
+            // SAFETY: `libc::kevent` is a plain C struct; zeroing it is valid.
             let mut event: libc::kevent = unsafe { std::mem::zeroed() };
             // SAFETY: `event` and `ts` are valid for the call duration.
             let fired = unsafe { libc::kevent(self.kq, std::ptr::null(), 0, &mut event, 1, &ts) };
