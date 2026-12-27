@@ -5,7 +5,7 @@ use std::time::Duration;
 #[cfg(any(target_os = "macos", windows))]
 use std::time::Instant;
 
-use starwatch::ChildExitWatcher;
+use starwatch::{wait_child_with_timeout, ChildExitWatcher};
 
 #[cfg(unix)]
 fn spawn_sleep(secs: u64) -> Child {
@@ -227,6 +227,115 @@ mod windows_tests {
         assert!(started.elapsed() < Duration::from_secs(2));
 
         assert_eq!(watcher.wait().unwrap(), pid);
+        let _ = child.wait();
+    }
+}
+
+#[cfg(unix)]
+mod wait_helper_tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn immediate_exit_returns_status() {
+        let mut child = Command::new("true").spawn().expect("spawn true");
+        // Allow the process to exit before entering the helper so the
+        // initial `try_wait` fast path handles it without a watcher.
+        std::thread::sleep(Duration::from_millis(50));
+
+        let status = wait_child_with_timeout(&mut child, Duration::from_secs(5))
+            .unwrap()
+            .expect("expected exit status");
+        assert!(status.success());
+    }
+
+    #[test]
+    fn exit_during_wait_returns_status() {
+        let mut child = Command::new("sh")
+            .args(["-c", "sleep 0.1; exit 7"])
+            .spawn()
+            .expect("spawn sh");
+
+        let started = Instant::now();
+        let status = wait_child_with_timeout(&mut child, Duration::from_secs(5))
+            .unwrap()
+            .expect("expected exit status");
+        assert_eq!(status.code(), Some(7));
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn timeout_returns_none_and_leaves_child_to_caller() {
+        let mut child = spawn_sleep(5);
+
+        let started = Instant::now();
+        let result = wait_child_with_timeout(&mut child, Duration::from_millis(100)).unwrap();
+        assert!(result.is_none());
+        assert!(started.elapsed() >= Duration::from_millis(80));
+        assert!(started.elapsed() < Duration::from_secs(2));
+
+        child.kill().unwrap();
+        let status = child.wait().unwrap();
+        assert!(!status.success());
+    }
+
+    #[test]
+    fn zero_timeout_returns_none_for_running_child() {
+        let mut child = spawn_sleep(5);
+        assert!(wait_child_with_timeout(&mut child, Duration::ZERO)
+            .unwrap()
+            .is_none());
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+}
+
+#[cfg(windows)]
+mod wait_helper_tests {
+    use super::*;
+
+    #[test]
+    fn immediate_exit_returns_status() {
+        let mut child = Command::new("cmd")
+            .args(["/C", "exit 0"])
+            .spawn()
+            .expect("spawn cmd");
+        std::thread::sleep(Duration::from_millis(50));
+
+        let status = wait_child_with_timeout(&mut child, Duration::from_secs(5))
+            .unwrap()
+            .expect("expected exit status");
+        assert!(status.success());
+    }
+
+    #[test]
+    fn exit_during_wait_returns_status() {
+        let mut child = Command::new("cmd")
+            .args(["/C", "ping -n 2 127.0.0.1 >nul & exit 7"])
+            .spawn()
+            .expect("spawn cmd");
+
+        let status = wait_child_with_timeout(&mut child, Duration::from_secs(5))
+            .unwrap()
+            .expect("expected exit status");
+        assert_eq!(status.code(), Some(7));
+    }
+
+    #[test]
+    fn timeout_returns_none_and_leaves_child_to_caller() {
+        let mut child = Command::new("ping")
+            .args(["-n", "6", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn ping");
+
+        let started = Instant::now();
+        let result = wait_child_with_timeout(&mut child, Duration::from_millis(100)).unwrap();
+        assert!(result.is_none());
+        assert!(started.elapsed() < Duration::from_secs(2));
+
+        child.kill().unwrap();
         let _ = child.wait();
     }
 }

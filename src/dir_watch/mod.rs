@@ -69,12 +69,13 @@ use unsupported as imp;
 /// Outcome of waiting on a [`DirWatcher`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DirWaitOutcome {
-    /// One or more watched directories reported a change.
+    /// One or more watched directories or files reported a change.
     ///
-    /// Each path is the watched directory path (not the child entry name),
-    /// keeping behaviour uniform across `kqueue`, `inotify`, and Windows
-    /// change notifications. Repeated hits for the same directory within a
-    /// single wait call are deduplicated.
+    /// Each path is guaranteed to be the exact [`PathBuf`] passed to
+    /// [`DirWatcher::watch`] or [`DirWatcher::watch_file`] (never silently
+    /// canonicalised), and never a child entry name, keeping behaviour uniform
+    /// across `kqueue`, `inotify`, and Windows change notifications. Repeated
+    /// hits for the same path within a single wait call are deduplicated.
     Events(Vec<PathBuf>),
     /// Unblocked by [`DirWaker::wake`].
     Woken,
@@ -103,30 +104,33 @@ impl DirWaker {
     }
 }
 
-/// Watches one or more directories for changes using OS-native kernel APIs.
+/// Watches one or more directories (or individual files on Unix) for changes
+/// using OS-native kernel APIs.
 ///
 /// Idle waits block in the kernel with zero polling CPU:
 ///
 /// - **macOS / BSD:** `kqueue` with `EVFILT_VNODE` (`EV_CLEAR`) and a self-pipe
-///   for wakeups. On macOS directories are opened with `O_EVTONLY` so open
-///   watch descriptors do not prevent volume unmount. If a watched directory is
+///   for wakeups. On macOS directories and files are opened with `O_EVTONLY` so
+///   open watch descriptors do not prevent volume unmount. If a watched path is
 ///   deleted or renamed, the final event is delivered and the watch is dropped.
 /// - **Linux:** `inotify` combined with `poll` and a self-pipe for wakeups.
 ///   Symlink aliases resolving to an already-watched inode share a single watch
-///   descriptor keeping the originally registered path. If a watched directory
-///   is removed, the final event is delivered and the watch is dropped on
+///   descriptor keeping the originally registered path. If a watched path is
+///   removed, the final event is delivered and the watch is dropped on
 ///   `IN_IGNORED`.
 /// - **Windows:** `FindFirstChangeNotificationW` combined with
 ///   `WaitForMultipleObjects` and an auto-reset event (up to 63 watched
 ///   directories; 1 slot of 64 is reserved for the wake event). Concurrently
 ///   signalled directories are drained without blocking so higher-index entries
 ///   cannot starve. Note that the OS handle prevents deleting a directory until
-///   it is unwatched.
+///   it is unwatched, and single-file watching via [`Self::watch_file`] returns
+///   [`io::ErrorKind::Unsupported`].
 ///
-/// Watches are non-recursive and report watched directory paths rather than
-/// child filenames. If a directory event and a [`DirWaker::wake`] signal occur
-/// concurrently, both are delivered across consecutive wait calls without
-/// losing either.
+/// Watches are non-recursive and report the exact [`PathBuf`] values supplied
+/// to [`Self::watch`] or [`Self::watch_file`] (never silently canonicalised)
+/// rather than child filenames. If a filesystem event and a [`DirWaker::wake`]
+/// signal occur concurrently, both are delivered across consecutive wait calls
+/// without losing either.
 ///
 /// Network filesystems such as SMB and NFS may not deliver all remote changes
 /// through kernel notification APIs (notably macOS `EVFILT_VNODE`).
@@ -173,6 +177,9 @@ impl DirWatcher {
 
     /// Starts watching `path` for directory changes.
     ///
+    /// Events reported for this watch echo back the exact [`PathBuf`] supplied
+    /// here (never silently canonicalised).
+    ///
     /// Idempotent when `path` is already watched. Returns an error if `path`
     /// does not exist, is not a directory, or (on Windows) exceeds the 63
     /// directory wait-object limit.
@@ -180,14 +187,32 @@ impl DirWatcher {
         self.inner.watch(path)
     }
 
-    /// Stops watching `path` and releases its OS watch handle.
+    /// Starts watching a single regular file at `path` for changes.
+    ///
+    /// Events reported for this watch echo back the exact [`PathBuf`] supplied
+    /// here (never silently canonicalised). On macOS/BSD (`kqueue`), deleting
+    /// or renaming the file emits a final event and drops the watch; on Linux
+    /// (`inotify`), the watch is dropped on `IN_IGNORED`.
+    ///
+    /// Idempotent when `path` is already watched. Returns an error if `path`
+    /// does not exist or is not a regular file (such as a directory). Returns
+    /// [`io::ErrorKind::Unsupported`] on Windows because
+    /// `FindFirstChangeNotificationW` does not watch individual files.
+    pub fn watch_file(&mut self, path: &Path) -> io::Result<()> {
+        self.inner.watch_file(path)
+    }
+
+    /// Stops watching `path` (whether directory or file) and releases its OS
+    /// watch handle.
     ///
     /// Does nothing if `path` is not currently watched.
     pub fn unwatch(&mut self, path: &Path) -> io::Result<()> {
         self.inner.unwatch(path)
     }
 
-    /// Returns the paths currently watched by this watcher.
+    /// Returns the paths (directories and files) currently watched by this
+    /// watcher, using the exact [`PathBuf`] values supplied to [`Self::watch`]
+    /// and [`Self::watch_file`].
     pub fn watched_paths(&self) -> Vec<PathBuf> {
         self.inner.watched_paths()
     }

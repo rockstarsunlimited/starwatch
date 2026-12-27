@@ -298,4 +298,145 @@ mod native_tests {
             "expected deleted directory to be removed from watched_paths()"
         );
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn watching_file_reports_modify_event() {
+        let dir = TempDir::new("file-modify");
+        let file = dir.path().join("notes.txt");
+        fs::write(&file, b"v1").unwrap();
+
+        let mut watcher = DirWatcher::new().unwrap();
+        watcher.watch_file(&file).unwrap();
+        watcher.watch_file(&file).unwrap();
+        assert_eq!(watcher.watched_paths(), vec![file.clone()]);
+
+        drain_events(&mut watcher);
+        fs::write(&file, b"v2-updated").unwrap();
+
+        match watcher.wait_timeout(EVENT_TIMEOUT).unwrap() {
+            DirWaitOutcome::Events(paths) => assert_eq!(paths, vec![file]),
+            other => panic!("expected Events for modified file, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deleting_watched_file_reports_event_and_drops_watch() {
+        let dir = TempDir::new("file-delete");
+        let file = dir.path().join("ephemeral.txt");
+        fs::write(&file, b"temp").unwrap();
+
+        let mut watcher = DirWatcher::new().unwrap();
+        watcher.watch_file(&file).unwrap();
+        assert_eq!(watcher.watched_paths(), vec![file.clone()]);
+
+        drain_events(&mut watcher);
+        fs::remove_file(&file).unwrap();
+
+        match watcher.wait_timeout(EVENT_TIMEOUT).unwrap() {
+            DirWaitOutcome::Events(paths) => assert_eq!(paths, vec![file]),
+            other => panic!("expected final Events for deleted file, got {other:?}"),
+        }
+        assert!(
+            watcher.watched_paths().is_empty(),
+            "expected deleted file to be removed from watched_paths()"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn watch_file_on_directory_or_missing_path_returns_error() {
+        let dir = TempDir::new("file-invalid");
+        let missing = dir.path().join("missing.txt");
+        let link_to_dir = dir.path().join("dir-link");
+        std::os::unix::fs::symlink(dir.path(), &link_to_dir).unwrap();
+
+        let mut watcher = DirWatcher::new().unwrap();
+        assert!(watcher.watch_file(&missing).is_err());
+        assert_eq!(
+            watcher.watch_file(dir.path()).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            watcher.watch_file(&link_to_dir).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert!(watcher.watched_paths().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unwatch_file_stops_further_events() {
+        let dir = TempDir::new("file-unwatch");
+        let file = dir.path().join("quiet.txt");
+        fs::write(&file, b"initial").unwrap();
+
+        let mut watcher = DirWatcher::new().unwrap();
+        watcher.watch_file(&file).unwrap();
+        watcher.unwatch(&file).unwrap();
+        assert!(watcher.watched_paths().is_empty());
+
+        fs::write(&file, b"ignored").unwrap();
+        assert_eq!(
+            watcher.wait_timeout(IDLE_TIMEOUT).unwrap(),
+            DirWaitOutcome::Timeout
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_dir_watch_returns_exact_caller_path() {
+        let root = TempDir::new("symlink-dir");
+        let real = root.path().join("real");
+        let alias = root.path().join("alias");
+        fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+
+        let mut watcher = DirWatcher::new().unwrap();
+        watcher.watch(&alias).unwrap();
+        assert_eq!(watcher.watched_paths(), vec![alias.clone()]);
+
+        fs::write(real.join("trigger.txt"), b"ok").unwrap();
+
+        match watcher.wait_timeout(EVENT_TIMEOUT).unwrap() {
+            DirWaitOutcome::Events(paths) => assert_eq!(paths, vec![alias]),
+            other => panic!("expected exact symlink PathBuf, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_file_watch_returns_exact_caller_path() {
+        let root = TempDir::new("symlink-file");
+        let real = root.path().join("real.txt");
+        let alias = root.path().join("alias.txt");
+        fs::write(&real, b"start").unwrap();
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+
+        let mut watcher = DirWatcher::new().unwrap();
+        watcher.watch_file(&alias).unwrap();
+        assert_eq!(watcher.watched_paths(), vec![alias.clone()]);
+
+        drain_events(&mut watcher);
+        fs::write(&real, b"changed").unwrap();
+
+        match watcher.wait_timeout(EVENT_TIMEOUT).unwrap() {
+            DirWaitOutcome::Events(paths) => assert_eq!(paths, vec![alias]),
+            other => panic!("expected exact symlink file PathBuf, got {other:?}"),
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn watch_file_returns_unsupported_on_windows() {
+        let dir = TempDir::new("file-unsupported");
+        let file = dir.path().join("plain.txt");
+        fs::write(&file, b"content").unwrap();
+
+        let mut watcher = DirWatcher::new().unwrap();
+        let err = watcher.watch_file(&file).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+        assert!(watcher.watched_paths().is_empty());
+    }
 }

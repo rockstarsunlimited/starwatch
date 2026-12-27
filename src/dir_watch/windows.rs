@@ -152,6 +152,13 @@ impl Watcher {
         Ok(())
     }
 
+    pub(crate) fn watch_file(&mut self, _path: &Path) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "single-file watching is not supported on Windows",
+        ))
+    }
+
     pub(crate) fn unwatch(&mut self, path: &Path) -> io::Result<()> {
         if let Some(pos) = self.watched.iter().position(|entry| entry.path == path) {
             // Removing drops `OwnedChangeHandle`, calling `FindCloseChangeNotification`.

@@ -28,6 +28,10 @@ impl Watcher {
         Err(unsupported())
     }
 
+    pub(crate) fn watch_file(&mut self, _path: &Path) -> io::Result<()> {
+        Err(unsupported())
+    }
+
     pub(crate) fn unwatch(&mut self, _path: &Path) -> io::Result<()> {
         Err(unsupported())
     }

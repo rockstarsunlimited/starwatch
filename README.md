@@ -20,6 +20,26 @@ A desktop app spawns helper processes (encoders, model runners, CLIs) and monito
 ```rust
 use std::process::Command;
 use std::time::Duration;
+use starwatch::wait_child_with_timeout;
+
+fn main() -> std::io::Result<()> {
+    let mut child = Command::new("some-helper").spawn()?;
+    match wait_child_with_timeout(&mut child, Duration::from_secs(5))? {
+        Some(status) => println!("exited with {status}"),
+        None => {
+            child.kill()?;
+            child.wait()?;
+        }
+    }
+    Ok(())
+}
+```
+
+For custom loops or cancellation checks between slices, use `ChildExitWatcher` directly:
+
+```rust
+use std::process::Command;
+use std::time::Duration;
 use starwatch::ChildExitWatcher;
 
 fn main() -> std::io::Result<()> {
@@ -70,14 +90,34 @@ fn main() -> std::io::Result<()> {
 }
 ```
 
-Watches are non-recursive and report the changed **watched directory path** (not child filenames) consistently across all platforms. Repeated hits for the same directory within a single wait call are deduplicated. If a directory event and a `DirWaker::wake` signal arrive concurrently, both are delivered across consecutive wait calls without losing either.
+Watches are non-recursive and echo back the **exact `PathBuf` supplied to `watch()` or `watch_file()`** (never silently canonicalised, and never child filenames) consistently across all platforms. Repeated hits for the same path within a single wait call are deduplicated. If a filesystem event and a `DirWaker::wake` signal arrive concurrently, both are delivered across consecutive wait calls without losing either.
+
+To watch a single regular file on Unix (`kqueue` or `inotify`), use `watch_file`:
+
+```rust
+use std::path::Path;
+use std::time::Duration;
+use starwatch::{DirWaitOutcome, DirWatcher};
+
+fn main() -> std::io::Result<()> {
+    let mut watcher = DirWatcher::new()?;
+    watcher.watch_file(Path::new("/tmp/config.toml"))?;
+
+    if let DirWaitOutcome::Events(paths) = watcher.wait_timeout(Duration::from_secs(5))? {
+        println!("changed: {paths:?}");
+    }
+    Ok(())
+}
+```
+
+On Windows, `FindFirstChangeNotificationW` does not watch individual files directly, so `watch_file` returns `io::ErrorKind::Unsupported`. `watch()` remains directory-only on all platforms.
 
 | Platform | Backend | Notes |
 | -- | -- | -- |
-| macOS / iOS | `kqueue` (`EVFILT_VNODE`, `EV_CLEAR`) + self-pipe | Opens directories with `O_EVTONLY` so open descriptors do not block volume unmount |
-| FreeBSD / OpenBSD / NetBSD / DragonFly | `kqueue` (`EVFILT_VNODE`, `EV_CLEAR`) + self-pipe | Opens directories with `O_RDONLY \| O_DIRECTORY \| O_CLOEXEC` |
-| Linux | `inotify` + `poll` + self-pipe | Uses `IN_ONLYDIR`; automatically drops watches on `IN_IGNORED` |
-| Windows | `FindFirstChangeNotificationW` + `WaitForMultipleObjects` | Up to 63 watched directories (1 slot of 64 is reserved for the wake event) |
+| macOS / iOS | `kqueue` (`EVFILT_VNODE`, `EV_CLEAR`) + self-pipe | Opens paths with `O_EVTONLY` so open descriptors do not block volume unmount; supports `watch` and `watch_file` |
+| FreeBSD / OpenBSD / NetBSD / DragonFly | `kqueue` (`EVFILT_VNODE`, `EV_CLEAR`) + self-pipe | Opens paths with `O_RDONLY \| O_CLOEXEC` (plus `O_DIRECTORY` for `watch`); supports `watch` and `watch_file` |
+| Linux | `inotify` + `poll` + self-pipe | Uses `IN_ONLYDIR` for `watch` and omits it for `watch_file`; automatically drops watches on `IN_IGNORED` |
+| Windows | `FindFirstChangeNotificationW` + `WaitForMultipleObjects` | Up to 63 watched directories (1 slot of 64 is reserved for the wake event); `watch_file` returns `Unsupported` |
 | Other targets | Unsupported | Returns `io::ErrorKind::Unsupported` instead of hidden polling |
 
 **Network mounts caveat:** SMB, NFS, and other network filesystems may not deliver all remote writes through kernel notification APIs (notably macOS `EVFILT_VNODE`). Callers that need to detect remote changes on network shares should pair `DirWatcher` with an explicit periodic scan or fallback timeout.
