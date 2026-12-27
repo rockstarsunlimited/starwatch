@@ -1,16 +1,16 @@
 [package]
 name = "starwatch"
-version = "0.2.2"
+version = "0.3.0"
 authors = ["Rock Stars Unlimited"]
 edition = "2021"
 rust-version = "1.75"
 license = "MIT OR Apache-2.0"
-description = "Wait for child-process exit with kqueue on macOS/BSD, WaitForMultipleObjects on Windows, and non-reaping waitid polling elsewhere."
+description = "OS-native, zero-polling watchers for child-process exit (kqueue, WaitForMultipleObjects, waitid) and directory changes (kqueue, inotify, FindFirstChangeNotificationW)."
 repository = "https://github.com/rockstarsunlimited/starwatch"
 documentation = "https://docs.rs/starwatch"
 readme = "README.md"
-keywords = ["child-process", "process", "kqueue", "macos", "wait"]
-categories = ["os", "os::unix-apis"]
+keywords = ["kqueue", "inotify", "child-process", "file-watcher", "filesystem"]
+categories = ["os", "os::unix-apis", "filesystem"]
 
 [lib]
 bench = false
