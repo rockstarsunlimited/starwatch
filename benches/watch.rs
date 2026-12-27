@@ -1,7 +1,8 @@
 #![allow(missing_docs)]
 
-use criterion::{black_box, criterion_group, criterion_main, BatchSize, Criterion};
+use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
 use starwatch::ChildExitWatcher;
+use std::hint::black_box;
 use std::process::{Child, Command, Stdio};
 #[cfg(unix)]
 use std::time::Duration;
