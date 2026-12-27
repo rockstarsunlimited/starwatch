@@ -106,8 +106,8 @@ impl ChildExitWatcher {
     /// busy-polling: one wakeup per slice instead of twenty per second.
     pub fn wait_timeout(&self, timeout: Duration) -> io::Result<Option<Pid>> {
         let deadline = Instant::now() + timeout;
+        let mut remaining = timeout;
         loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
             let ts = libc::timespec {
                 tv_sec: remaining.as_secs() as libc::time_t,
                 tv_nsec: remaining.subsec_nanos() as libc::c_long,
@@ -119,9 +119,11 @@ impl ChildExitWatcher {
             if fired < 0 {
                 let err = io::Error::last_os_error();
                 if err.kind() == io::ErrorKind::Interrupted {
-                    if deadline <= Instant::now() {
+                    let now = Instant::now();
+                    if deadline <= now {
                         return Ok(None);
                     }
+                    remaining = deadline.saturating_duration_since(now);
                     continue;
                 }
                 return Err(err);

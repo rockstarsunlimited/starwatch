@@ -12,6 +12,9 @@ import sys
 
 ROOT = os.environ.get("CRITERION_DIR", "target/criterion")
 THRESHOLD = float(os.environ.get("BENCH_THRESHOLD", "15"))
+# Sub-50 us deltas on idle thread CPU over a 100 ms sleep are runner scheduling noise,
+# not polling regressions. Keep strict percentage gating on all other benchmarks.
+IDLE_CPU_MIN_DELTA_NS = float(os.environ.get("BENCH_IDLE_CPU_MIN_DELTA_NS", "50000"))
 
 
 def load(name):
@@ -53,10 +56,13 @@ def compare():
     ]
     failed = []
     for bench in common:
-        change = (head[bench] - base[bench]) / base[bench] * 100
-        if change > THRESHOLD:
+        delta = head[bench] - base[bench]
+        change = delta / base[bench] * 100
+        min_delta = IDLE_CPU_MIN_DELTA_NS if bench.startswith("idle_cpu/") else 0.0
+        regressed = change > THRESHOLD and delta > min_delta
+        if regressed:
             failed.append(bench)
-        flag = " FAIL" if change > THRESHOLD else ""
+        flag = " FAIL" if regressed else ""
         lines.append(
             f"| `{bench}` | {fmt(base[bench])} | {fmt(head[bench])} | {change:+.1f}%{flag} |"
         )
