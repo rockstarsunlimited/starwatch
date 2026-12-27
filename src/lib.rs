@@ -1,4 +1,6 @@
-//! Wait for a child process to exit without polling for it.
+//! Wait for child-process exit or directory changes without polling.
+//!
+//! # Child-process exit
 //!
 //! On macOS and BSDs, a kqueue `EVFILT_PROC` / `NOTE_EXIT` watcher receives
 //! exit notifications from the kernel. On Windows, the watcher waits on the
@@ -27,9 +29,20 @@
 //!
 //! Across all platforms, `ChildExitWatcher` does **not** reap the child:
 //! [`std::process::Child::wait`] still collects the exit status.
+//!
+//! # Directory watching
+//!
+//! [`DirWatcher`] waits for directory changes using `kqueue` (`EVFILT_VNODE`)
+//! on macOS and BSDs, `inotify` on Linux, and `FindFirstChangeNotificationW`
+//! with `WaitForMultipleObjects` on Windows. All three block in the kernel with
+//! zero idle polling CPU and can be unblocked immediately from another thread
+//! via [`DirWaker`].
 
 /// A process identifier, as returned by [`std::process::Child::id`].
 pub type Pid = u32;
+
+mod dir_watch;
+pub use dir_watch::{DirWaitOutcome, DirWaker, DirWatcher};
 
 #[cfg(any(
     target_os = "macos",

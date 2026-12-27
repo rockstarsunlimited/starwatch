@@ -42,6 +42,43 @@ fn main() -> std::io::Result<()> {
 - **Other Unix platforms:** non-reaping `waitid(P_PID, ..., WEXITED | WNOHANG | WNOWAIT)` every 50 ms. Because `WNOWAIT` leaves the child waitable, `Child::wait` still collects the exit status.
 - Call `watch` right after spawning. On macOS registration can fail with `ESRCH` if the child has already exited, so keep a `Child::try_wait` fallback for that race.
 
+## Directory watching (`DirWatcher`)
+
+`DirWatcher` waits for directory changes using OS-native kernel APIs with zero idle polling CPU, plus a cloneable `DirWaker` handle so another thread can unblock `wait` or `wait_timeout` immediately on configuration change or shutdown.
+
+```rust
+use std::path::Path;
+use std::time::Duration;
+use starwatch::{DirWaitOutcome, DirWatcher};
+
+fn main() -> std::io::Result<()> {
+    let mut watcher = DirWatcher::new()?;
+    let waker = watcher.waker();
+    watcher.watch(Path::new("/tmp"))?;
+
+    match watcher.wait_timeout(Duration::from_secs(5))? {
+        DirWaitOutcome::Events(dirs) => println!("changed: {dirs:?}"),
+        DirWaitOutcome::Woken => println!("woken"),
+        DirWaitOutcome::Timeout => println!("idle"),
+    }
+
+    drop(waker);
+    Ok(())
+}
+```
+
+Watches are non-recursive and report the changed **watched directory path** (not child filenames) consistently across all platforms. Repeated hits for the same directory within a single wait call are deduplicated. If a directory event and a `DirWaker::wake` signal arrive concurrently, both are delivered across consecutive wait calls without losing either.
+
+| Platform | Backend | Notes |
+| -- | -- | -- |
+| macOS / iOS | `kqueue` (`EVFILT_VNODE`, `EV_CLEAR`) + self-pipe | Opens directories with `O_EVTONLY` so open descriptors do not block volume unmount |
+| FreeBSD / OpenBSD / NetBSD / DragonFly | `kqueue` (`EVFILT_VNODE`, `EV_CLEAR`) + self-pipe | Opens directories with `O_RDONLY \| O_DIRECTORY \| O_CLOEXEC` |
+| Linux | `inotify` + `poll` + self-pipe | Uses `IN_ONLYDIR`; automatically drops watches on `IN_IGNORED` |
+| Windows | `FindFirstChangeNotificationW` + `WaitForMultipleObjects` | Up to 63 watched directories (1 slot of 64 is reserved for the wake event) |
+| Other targets | Unsupported | Returns `io::ErrorKind::Unsupported` instead of hidden polling |
+
+**Network mounts caveat:** SMB, NFS, and other network filesystems may not deliver all remote writes through kernel notification APIs (notably macOS `EVFILT_VNODE`). Callers that need to detect remote changes on network shares should pair `DirWatcher` with an explicit periodic scan or fallback timeout.
+
 ## How it compares
 
 | Crate | What it does | Where `starwatch` differs |

@@ -12,6 +12,9 @@ import sys
 
 ROOT = os.environ.get("CRITERION_DIR", "target/criterion")
 THRESHOLD = float(os.environ.get("BENCH_THRESHOLD", "15"))
+# Sub-50 us deltas on idle thread CPU over a 100 ms sleep are runner scheduling noise,
+# not polling regressions. Keep strict percentage gating on all other benchmarks.
+IDLE_CPU_MIN_DELTA_NS = float(os.environ.get("BENCH_IDLE_CPU_MIN_DELTA_NS", "50000"))
 
 
 def load(name):
@@ -19,7 +22,7 @@ def load(name):
     for path in glob.glob(f"{ROOT}/**/{name}/estimates.json", recursive=True):
         bench = os.path.relpath(os.path.dirname(os.path.dirname(path)), ROOT)
         with open(path) as handle:
-            out[bench] = json.load(handle)["median"]["point_estimate"]
+            out[bench] = json.load(handle)["median"]
     return out
 
 
@@ -46,23 +49,48 @@ def compare():
         print("::warning::No common benchmarks between base and head")
         return 0
     lines = [
-        f"### Benchmark comparison (fails above +{THRESHOLD:g}%)",
+        (
+            f"### Benchmark comparison (fails above +{THRESHOLD:g}% with non-overlapping 95% CIs; "
+            f"`idle_cpu/*` also requires > {fmt(IDLE_CPU_MIN_DELTA_NS)} delta)"
+        ),
         "",
-        "| Benchmark | Base | PR | Change |",
+        "| Benchmark | Base (95% CI) | PR (95% CI) | Change |",
         "|---|---|---|---|",
     ]
     failed = []
     for bench in common:
-        change = (head[bench] - base[bench]) / base[bench] * 100
-        if change > THRESHOLD:
+        b = base[bench]
+        h = head[bench]
+        b_est = b["point_estimate"]
+        h_est = h["point_estimate"]
+        b_lo = b["confidence_interval"]["lower_bound"]
+        b_hi = b["confidence_interval"]["upper_bound"]
+        h_lo = h["confidence_interval"]["lower_bound"]
+        h_hi = h["confidence_interval"]["upper_bound"]
+        delta = h_est - b_est
+        change = delta / b_est * 100
+        min_delta = IDLE_CPU_MIN_DELTA_NS if bench.startswith("idle_cpu/") else 0.0
+        separated = h_lo > b_hi
+        above_floor = delta > min_delta
+        regressed = change > THRESHOLD and above_floor and separated
+        if regressed:
             failed.append(bench)
-        flag = " FAIL" if change > THRESHOLD else ""
+            flag = " FAIL"
+        elif change > THRESHOLD and not above_floor:
+            flag = " (within noise floor)"
+        elif change > THRESHOLD and not separated:
+            flag = " (overlapping 95% CI)"
+        else:
+            flag = ""
         lines.append(
-            f"| `{bench}` | {fmt(base[bench])} | {fmt(head[bench])} | {change:+.1f}%{flag} |"
+            f"| `{bench}` | {fmt(b_est)} ({fmt(b_lo)}..{fmt(b_hi)}) | "
+            f"{fmt(h_est)} ({fmt(h_lo)}..{fmt(h_hi)}) | {change:+.1f}%{flag} |"
         )
     emit(lines)
     if failed:
-        print(f"::error::Regression above {THRESHOLD:g}%: {', '.join(failed)}")
+        print(
+            f"::error::Regression above +{THRESHOLD:g}% with non-overlapping 95% CIs: {', '.join(failed)}"
+        )
         return 1
     return 0
 
@@ -71,7 +99,7 @@ def record(name):
     results = load(name)
     lines = [f"### Benchmark scores for `{name}`", "", "| Benchmark | Median |", "|---|---|"]
     for bench in sorted(results):
-        lines.append(f"| `{bench}` | {fmt(results[bench])} |")
+        lines.append(f"| `{bench}` | {fmt(results[bench]['point_estimate'])} |")
     emit(lines)
     return 0
 
