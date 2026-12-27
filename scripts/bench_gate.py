@@ -49,7 +49,7 @@ def compare():
         print("::warning::No common benchmarks between base and head")
         return 0
     lines = [
-        f"### Benchmark comparison (fails above +{THRESHOLD:g}%)",
+        f"### Benchmark comparison (fails above +{THRESHOLD:g}%; `idle_cpu/*` also requires > {fmt(IDLE_CPU_MIN_DELTA_NS)} delta)",
         "",
         "| Benchmark | Base | PR | Change |",
         "|---|---|---|---|",
@@ -62,13 +62,20 @@ def compare():
         regressed = change > THRESHOLD and delta > min_delta
         if regressed:
             failed.append(bench)
-        flag = " FAIL" if regressed else ""
+        if regressed:
+            flag = " FAIL"
+        elif change > THRESHOLD:
+            flag = " (within noise floor)"
+        else:
+            flag = ""
         lines.append(
             f"| `{bench}` | {fmt(base[bench])} | {fmt(head[bench])} | {change:+.1f}%{flag} |"
         )
     emit(lines)
     if failed:
-        print(f"::error::Regression above {THRESHOLD:g}%: {', '.join(failed)}")
+        print(
+            f"::error::Regression above +{THRESHOLD:g}% (and noise floor): {', '.join(failed)}"
+        )
         return 1
     return 0
 
