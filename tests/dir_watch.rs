@@ -274,6 +274,9 @@ mod native_tests {
         );
     }
 
+    // On Windows, `FindFirstChangeNotificationW` holds an open directory handle
+    // that prevents removing the watched directory while watched.
+    #[cfg(unix)]
     #[test]
     fn deleting_watched_directory_reports_event_and_drops_watch() {
         let parent = TempDir::new("del_parent");

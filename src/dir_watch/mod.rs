@@ -120,7 +120,8 @@ impl DirWaker {
 ///   `WaitForMultipleObjects` and an auto-reset event (up to 63 watched
 ///   directories; 1 slot of 64 is reserved for the wake event). Concurrently
 ///   signalled directories are drained without blocking so higher-index entries
-///   cannot starve.
+///   cannot starve. Note that the OS handle prevents deleting a directory until
+///   it is unwatched.
 ///
 /// Watches are non-recursive and report watched directory paths rather than
 /// child filenames. If a directory event and a [`DirWaker::wake`] signal occur
