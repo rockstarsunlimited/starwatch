@@ -3,7 +3,7 @@ name = "starwatch"
 version = "0.4.0"
 authors = ["Rock Stars Unlimited"]
 edition = "2021"
-rust-version = "1.75"
+rust-version = "1.86"
 license = "MIT OR Apache-2.0"
 description = "OS-native, zero-polling watchers for child-process exit (including wait_child_with_timeout) and directory/file changes (kqueue, inotify, FindFirstChangeNotificationW)."
 repository = "https://github.com/rockstarsunlimited/starwatch"
@@ -22,7 +22,7 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
 
 [dev-dependencies]
-criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 
 [[bench]]
 name = "watch"
