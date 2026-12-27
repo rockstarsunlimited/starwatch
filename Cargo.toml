@@ -1,11 +1,11 @@
 [package]
 name = "starwatch"
-version = "0.3.0"
+version = "0.4.0"
 authors = ["Rock Stars Unlimited"]
 edition = "2021"
 rust-version = "1.75"
 license = "MIT OR Apache-2.0"
-description = "OS-native, zero-polling watchers for child-process exit (kqueue, WaitForMultipleObjects, waitid) and directory changes (kqueue, inotify, FindFirstChangeNotificationW)."
+description = "OS-native, zero-polling watchers for child-process exit (including wait_child_with_timeout) and directory/file changes (kqueue, inotify, FindFirstChangeNotificationW)."
 repository = "https://github.com/rockstarsunlimited/starwatch"
 documentation = "https://docs.rs/starwatch"
 readme = "README.md"

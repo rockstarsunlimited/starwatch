@@ -1,4 +1,4 @@
-//! Wait for child-process exit or directory changes without polling.
+//! Wait for child-process exit, directory changes, or file changes without polling.
 //!
 //! # Child-process exit
 //!

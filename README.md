@@ -4,12 +4,12 @@
 [![docs.rs](https://docs.rs/starwatch/badge.svg)](https://docs.rs/starwatch)
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
-OS-native, zero-polling watchers for child-process exits and directory changes, with zero extra dependencies.
+OS-native, zero-polling watchers for child-process exits, directories, and files, with zero extra dependencies.
 
-`starwatch` provides two small primitives behind unified cross-platform APIs:
+`starwatch` provides small, thread-free primitives behind unified cross-platform APIs:
 
-- **`ChildExitWatcher`:** watches child processes for exit using `kqueue` (`EVFILT_PROC` / `NOTE_EXIT`) on macOS/BSD and `WaitForMultipleObjects` on Windows, with a non-reaping `waitid(P_PID, ..., WEXITED | WNOHANG | WNOWAIT)` polling fallback on other Unix platforms.
-- **`DirWatcher` + `DirWaker`:** watches directories for changes using `kqueue` (`EVFILT_VNODE`) on macOS/BSD, `inotify` + `poll` on Linux, and `FindFirstChangeNotificationW` + `WaitForMultipleObjects` on Windows. Idle waits block in the kernel with zero polling CPU.
+- **`ChildExitWatcher` + `wait_child_with_timeout`:** watches child processes for exit using `kqueue` (`EVFILT_PROC` / `NOTE_EXIT`) on macOS/BSD and `WaitForMultipleObjects` on Windows, with a non-reaping `waitid(P_PID, ..., WEXITED | WNOHANG | WNOWAIT)` polling fallback on other Unix platforms.
+- **`DirWatcher` + `DirWaker`:** watches directories (and individual files via `watch_file` on Unix) using `kqueue` (`EVFILT_VNODE`) on macOS/BSD, `inotify` + `poll` on Linux, and `FindFirstChangeNotificationW` + `WaitForMultipleObjects` for directories on Windows. Idle waits block in the kernel with zero polling CPU and always echo back the exact `PathBuf` registered by the caller.
 
 ## The problem
 
