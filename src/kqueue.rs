@@ -108,8 +108,9 @@ impl ChildExitWatcher {
         let deadline = Instant::now() + timeout;
         let mut remaining = timeout;
         loop {
+            let secs = remaining.as_secs().min(libc::time_t::MAX as u64) as libc::time_t;
             let ts = libc::timespec {
-                tv_sec: remaining.as_secs() as libc::time_t,
+                tv_sec: secs,
                 tv_nsec: remaining.subsec_nanos() as libc::c_long,
             };
             // SAFETY: `libc::kevent` is a plain C struct; zeroing it is valid.

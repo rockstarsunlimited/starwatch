@@ -109,11 +109,18 @@ impl DirWaker {
 ///
 /// - **macOS / BSD:** `kqueue` with `EVFILT_VNODE` (`EV_CLEAR`) and a self-pipe
 ///   for wakeups. On macOS directories are opened with `O_EVTONLY` so open
-///   watch descriptors do not prevent volume unmount.
+///   watch descriptors do not prevent volume unmount. If a watched directory is
+///   deleted or renamed, the final event is delivered and the watch is dropped.
 /// - **Linux:** `inotify` combined with `poll` and a self-pipe for wakeups.
+///   Symlink aliases resolving to an already-watched inode share a single watch
+///   descriptor keeping the originally registered path. If a watched directory
+///   is removed, the final event is delivered and the watch is dropped on
+///   `IN_IGNORED`.
 /// - **Windows:** `FindFirstChangeNotificationW` combined with
 ///   `WaitForMultipleObjects` and an auto-reset event (up to 63 watched
-///   directories; 1 slot of 64 is reserved for the wake event).
+///   directories; 1 slot of 64 is reserved for the wake event). Concurrently
+///   signalled directories are drained without blocking so higher-index entries
+///   cannot starve.
 ///
 /// Watches are non-recursive and report watched directory paths rather than
 /// child filenames. If a directory event and a [`DirWaker::wake`] signal occur

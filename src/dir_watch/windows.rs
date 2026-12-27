@@ -14,7 +14,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, SetEvent, WaitForMultipleObjects, INFINITE,
+    CreateEventW, SetEvent, WaitForMultipleObjects, WaitForSingleObject, INFINITE,
 };
 
 use super::DirWaitOutcome;
@@ -228,13 +228,37 @@ impl Watcher {
                 return Ok(DirWaitOutcome::Woken);
             }
 
-            if let Some(entry) = self.watched.get(index - 1) {
-                let path = entry.path.clone();
-                // SAFETY: `entry.handle.0` is an active change-notification handle.
-                if unsafe { FindNextChangeNotification(entry.handle.0) } == 0 {
-                    return Err(io::Error::last_os_error());
+            if let Some(first_dir) = index.checked_sub(1) {
+                if first_dir < self.watched.len() {
+                    let mut changed = Vec::new();
+                    // Start at the handle WaitForMultipleObjects returned, then
+                    // drain any other concurrently signalled directories with a
+                    // zero-timeout check so higher-index entries cannot starve.
+                    let first_entry = &self.watched[first_dir];
+                    // SAFETY: `first_entry.handle.0` is an active change-notification handle.
+                    if unsafe { FindNextChangeNotification(first_entry.handle.0) } == 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    changed.push(first_entry.path.clone());
+
+                    for (pos, entry) in self.watched.iter().enumerate() {
+                        if pos == first_dir {
+                            continue;
+                        }
+                        // SAFETY: `entry.handle.0` is an active change-notification handle.
+                        let ready = unsafe { WaitForSingleObject(entry.handle.0, 0) };
+                        if ready == WAIT_OBJECT_0 {
+                            // SAFETY: `entry.handle.0` is an active change-notification handle.
+                            if unsafe { FindNextChangeNotification(entry.handle.0) } == 0 {
+                                return Err(io::Error::last_os_error());
+                            }
+                            changed.push(entry.path.clone());
+                        } else if ready == WAIT_FAILED {
+                            return Err(io::Error::last_os_error());
+                        }
+                    }
+                    return Ok(DirWaitOutcome::Events(changed));
                 }
-                return Ok(DirWaitOutcome::Events(vec![path]));
             }
 
             return Err(io::Error::other(format!(

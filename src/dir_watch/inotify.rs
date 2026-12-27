@@ -81,7 +81,17 @@ impl Watcher {
     }
 
     pub(crate) fn unwatch(&mut self, path: &Path) -> io::Result<()> {
-        if let Some(pos) = self.watched.iter().position(|entry| entry.path == path) {
+        let pos = self
+            .watched
+            .iter()
+            .position(|entry| entry.path == path)
+            .or_else(|| {
+                let target = std::fs::canonicalize(path).ok()?;
+                self.watched.iter().position(|entry| {
+                    std::fs::canonicalize(&entry.path).ok().as_ref() == Some(&target)
+                })
+            });
+        if let Some(pos) = pos {
             let entry = self.watched.remove(pos);
             // SAFETY: `self.inotify_fd` is open; `EINVAL` means the kernel
             // already removed the watch (for example after `IN_DELETE_SELF`).
@@ -113,14 +123,14 @@ impl Watcher {
 
     fn wait_inner(&mut self, timeout: Option<Duration>) -> io::Result<DirWaitOutcome> {
         let deadline = timeout.map(|d| Instant::now() + d);
+        let mut remaining = timeout;
 
         loop {
-            let timeout_ms: libc::c_int = match deadline {
+            let timeout_ms: libc::c_int = match remaining {
                 None => -1,
-                Some(dl) => {
-                    let remaining = dl.saturating_duration_since(Instant::now());
-                    let millis = remaining.as_millis();
-                    if remaining.is_zero() {
+                Some(rem) => {
+                    let millis = rem.as_millis();
+                    if rem.is_zero() {
                         0
                     } else if millis == 0 {
                         // Avoid busy-spinning on a sub-millisecond remainder.
@@ -151,9 +161,11 @@ impl Watcher {
                 let err = io::Error::last_os_error();
                 if err.kind() == io::ErrorKind::Interrupted {
                     if let Some(dl) = deadline {
-                        if dl <= Instant::now() {
+                        let now = Instant::now();
+                        if dl <= now {
                             return Ok(DirWaitOutcome::Timeout);
                         }
+                        remaining = Some(dl.saturating_duration_since(now));
                     }
                     continue;
                 }
@@ -182,9 +194,11 @@ impl Watcher {
                 return Ok(DirWaitOutcome::Woken);
             }
             if let Some(dl) = deadline {
-                if dl <= Instant::now() {
+                let now = Instant::now();
+                if dl <= now {
                     return Ok(DirWaitOutcome::Timeout);
                 }
+                remaining = Some(dl.saturating_duration_since(now));
             }
         }
     }

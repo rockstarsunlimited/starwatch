@@ -174,15 +174,15 @@ impl Watcher {
 
     fn wait_inner(&mut self, timeout: Option<Duration>) -> io::Result<DirWaitOutcome> {
         let deadline = timeout.map(|d| Instant::now() + d);
+        let mut remaining = timeout;
         let wake_ident = self.wake.read_fd() as libc::uintptr_t;
 
         loop {
-            let ts = deadline.map(|dl| {
-                let remaining = dl.saturating_duration_since(Instant::now());
-                let secs = remaining.as_secs().min(libc::time_t::MAX as u64) as libc::time_t;
+            let ts = remaining.map(|rem| {
+                let secs = rem.as_secs().min(libc::time_t::MAX as u64) as libc::time_t;
                 libc::timespec {
                     tv_sec: secs,
-                    tv_nsec: remaining.subsec_nanos() as libc::c_long,
+                    tv_nsec: rem.subsec_nanos() as libc::c_long,
                 }
             });
             let ts_ptr = match ts.as_ref() {
@@ -208,9 +208,11 @@ impl Watcher {
                 let err = io::Error::last_os_error();
                 if err.kind() == io::ErrorKind::Interrupted {
                     if let Some(dl) = deadline {
-                        if dl <= Instant::now() {
+                        let now = Instant::now();
+                        if dl <= now {
                             return Ok(DirWaitOutcome::Timeout);
                         }
+                        remaining = Some(dl.saturating_duration_since(now));
                     }
                     continue;
                 }
@@ -223,6 +225,7 @@ impl Watcher {
 
             let mut wake_ready = false;
             let mut changed = Vec::new();
+            let mut invalidated = Vec::new();
             for event in &events[..count as usize] {
                 if event.filter == libc::EVFILT_READ && event.ident == wake_ident {
                     wake_ready = true;
@@ -233,7 +236,19 @@ impl Watcher {
                             changed.push(entry.path.clone());
                         }
                     }
+                    if event.fflags & (libc::NOTE_DELETE | libc::NOTE_RENAME) != 0
+                        && !invalidated.contains(&fd)
+                    {
+                        invalidated.push(fd);
+                    }
                 }
+            }
+
+            if !invalidated.is_empty() {
+                // Dropping invalidated entries closes their fds so stale unlinked
+                // or moved inodes do not remain reported in `watched_paths()`.
+                self.watched
+                    .retain(|entry| !invalidated.contains(&entry.fd));
             }
 
             if !changed.is_empty() {
@@ -246,9 +261,11 @@ impl Watcher {
                 return Ok(DirWaitOutcome::Woken);
             }
             if let Some(dl) = deadline {
-                if dl <= Instant::now() {
+                let now = Instant::now();
+                if dl <= now {
                     return Ok(DirWaitOutcome::Timeout);
                 }
+                remaining = Some(dl.saturating_duration_since(now));
             }
         }
     }

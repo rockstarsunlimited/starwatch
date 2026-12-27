@@ -273,4 +273,26 @@ mod native_tests {
             "idle kqueue dir wait used {cpu_used:?} of thread CPU"
         );
     }
+
+    #[test]
+    fn deleting_watched_directory_reports_event_and_drops_watch() {
+        let parent = TempDir::new("del_parent");
+        let watched = parent.path().join("child");
+        fs::create_dir(&watched).unwrap();
+
+        let mut watcher = DirWatcher::new().unwrap();
+        watcher.watch(&watched).unwrap();
+        assert_eq!(watcher.watched_paths(), vec![watched.clone()]);
+
+        fs::remove_dir(&watched).unwrap();
+
+        match watcher.wait_timeout(Duration::from_secs(5)).unwrap() {
+            DirWaitOutcome::Events(paths) => assert_eq!(paths, vec![watched]),
+            other => panic!("expected final Events for deleted dir, got {other:?}"),
+        }
+        assert!(
+            watcher.watched_paths().is_empty(),
+            "expected deleted directory to be removed from watched_paths()"
+        );
+    }
 }
