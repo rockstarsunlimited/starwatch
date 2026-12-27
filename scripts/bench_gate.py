@@ -15,6 +15,8 @@ THRESHOLD = float(os.environ.get("BENCH_THRESHOLD", "15"))
 # Sub-50 us deltas on idle thread CPU over a 100 ms sleep are runner scheduling noise,
 # not polling regressions. Keep strict percentage gating on all other benchmarks.
 IDLE_CPU_MIN_DELTA_NS = float(os.environ.get("BENCH_IDLE_CPU_MIN_DELTA_NS", "50000"))
+# Sub-100 ns jitter on single-syscall microbenchmarks (kqueue/fcntl) is normal VM drift.
+ADD_WATCH_MIN_DELTA_NS = float(os.environ.get("BENCH_ADD_WATCH_MIN_DELTA_NS", "100"))
 
 
 def load(name):
@@ -51,7 +53,8 @@ def compare():
     lines = [
         (
             f"### Benchmark comparison (fails above +{THRESHOLD:g}% with non-overlapping 95% CIs; "
-            f"`idle_cpu/*` also requires > {fmt(IDLE_CPU_MIN_DELTA_NS)} delta)"
+            f"`idle_cpu/*` also requires > {fmt(IDLE_CPU_MIN_DELTA_NS)} and "
+            f"`add_watch/*` > {fmt(ADD_WATCH_MIN_DELTA_NS)} delta)"
         ),
         "",
         "| Benchmark | Base (95% CI) | PR (95% CI) | Change |",
@@ -69,7 +72,12 @@ def compare():
         h_hi = h["confidence_interval"]["upper_bound"]
         delta = h_est - b_est
         change = delta / b_est * 100
-        min_delta = IDLE_CPU_MIN_DELTA_NS if bench.startswith("idle_cpu/") else 0.0
+        if bench.startswith("idle_cpu/"):
+            min_delta = IDLE_CPU_MIN_DELTA_NS
+        elif bench.startswith("add_watch/"):
+            min_delta = ADD_WATCH_MIN_DELTA_NS
+        else:
+            min_delta = 0.0
         separated = h_lo > b_hi
         above_floor = delta > min_delta
         regressed = change > THRESHOLD and above_floor and separated

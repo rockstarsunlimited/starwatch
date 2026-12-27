@@ -23,6 +23,13 @@ const EVENT_BATCH_SIZE: usize = 64;
     target_os = "watchos"
 ))]
 const DIR_OPEN_FLAGS: libc::c_int = libc::O_EVTONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "tvos",
+    target_os = "watchos"
+))]
+const FILE_OPEN_FLAGS: libc::c_int = libc::O_EVTONLY | libc::O_CLOEXEC;
 
 #[cfg(not(any(
     target_os = "macos",
@@ -31,6 +38,13 @@ const DIR_OPEN_FLAGS: libc::c_int = libc::O_EVTONLY | libc::O_DIRECTORY | libc::
     target_os = "watchos"
 )))]
 const DIR_OPEN_FLAGS: libc::c_int = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "tvos",
+    target_os = "watchos"
+)))]
+const FILE_OPEN_FLAGS: libc::c_int = libc::O_RDONLY | libc::O_CLOEXEC;
 
 pub(crate) type Waker = WakePipe;
 
@@ -105,6 +119,20 @@ impl Watcher {
     }
 
     pub(crate) fn watch(&mut self, path: &Path) -> io::Result<()> {
+        self.watch_with_flags(path, DIR_OPEN_FLAGS)
+    }
+
+    pub(crate) fn watch_file(&mut self, path: &Path) -> io::Result<()> {
+        if !std::fs::metadata(path)?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "path is not a regular file",
+            ));
+        }
+        self.watch_with_flags(path, FILE_OPEN_FLAGS)
+    }
+
+    fn watch_with_flags(&mut self, path: &Path, open_flags: libc::c_int) -> io::Result<()> {
         if self.watched.iter().any(|entry| entry.path == path) {
             return Ok(());
         }
@@ -113,7 +141,7 @@ impl Watcher {
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL byte"))?;
 
         // SAFETY: `c_path` is a valid NUL-terminated string.
-        let fd = unsafe { libc::open(c_path.as_ptr(), DIR_OPEN_FLAGS) };
+        let fd = unsafe { libc::open(c_path.as_ptr(), open_flags) };
         if fd < 0 {
             return Err(io::Error::last_os_error());
         }

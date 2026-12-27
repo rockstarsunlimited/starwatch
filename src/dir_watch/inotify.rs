@@ -7,15 +7,17 @@ use std::time::{Duration, Instant};
 use super::unix_pipe::WakePipe;
 use super::DirWaitOutcome;
 
-const WATCH_MASK: u32 = libc::IN_CREATE
-    | libc::IN_CLOSE_WRITE
-    | libc::IN_MOVED_TO
-    | libc::IN_MOVED_FROM
-    | libc::IN_DELETE
+const FILE_WATCH_MASK: u32 = libc::IN_CLOSE_WRITE
     | libc::IN_MODIFY
     | libc::IN_ATTRIB
     | libc::IN_DELETE_SELF
-    | libc::IN_MOVE_SELF
+    | libc::IN_MOVE_SELF;
+
+const DIR_WATCH_MASK: u32 = FILE_WATCH_MASK
+    | libc::IN_CREATE
+    | libc::IN_MOVED_TO
+    | libc::IN_MOVED_FROM
+    | libc::IN_DELETE
     | libc::IN_ONLYDIR;
 
 #[repr(C, align(8))]
@@ -56,6 +58,20 @@ impl Watcher {
     }
 
     pub(crate) fn watch(&mut self, path: &Path) -> io::Result<()> {
+        self.watch_with_mask(path, DIR_WATCH_MASK)
+    }
+
+    pub(crate) fn watch_file(&mut self, path: &Path) -> io::Result<()> {
+        if !std::fs::metadata(path)?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "path is not a regular file",
+            ));
+        }
+        self.watch_with_mask(path, FILE_WATCH_MASK)
+    }
+
+    fn watch_with_mask(&mut self, path: &Path, mask: u32) -> io::Result<()> {
         if self.watched.iter().any(|entry| entry.path == path) {
             return Ok(());
         }
@@ -64,7 +80,7 @@ impl Watcher {
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL byte"))?;
 
         // SAFETY: `self.inotify_fd` is open and `c_path` is NUL-terminated.
-        let wd = unsafe { libc::inotify_add_watch(self.inotify_fd, c_path.as_ptr(), WATCH_MASK) };
+        let wd = unsafe { libc::inotify_add_watch(self.inotify_fd, c_path.as_ptr(), mask) };
         if wd < 0 {
             return Err(io::Error::last_os_error());
         }
